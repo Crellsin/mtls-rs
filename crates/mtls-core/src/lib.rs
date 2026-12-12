@@ -265,6 +265,10 @@ mod tests {
         let id = pki.server.identity();
         let s = Server::new(pki.server.identity(), pki.trust(), policy()).unwrap();
         let c = Client::new(pki.server.identity(), pki.trust(), policy()).unwrap();
+        assert_eq!(format!("{id:?}"), "Identity { chain_len: 1, .. }");
+        for d in [format!("{s:?}"), format!("{c:?}")] {
+            assert!(!d.contains("config") && !d.contains("key"));
+        }
         let dbg = format!("{id:?}{s:?}{c:?}");
         assert!(dbg.contains("Identity") && dbg.contains("Server") && dbg.contains("Client"));
         let body: String = pki
