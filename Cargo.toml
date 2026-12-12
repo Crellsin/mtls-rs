@@ -39,4 +39,7 @@ actix-rt = { version = "2", default-features = false, features = ["signal"] }
 rocket = { version = "0.5", features = ["mtls"] }
 tonic = { version = "0.14", default-features = false }
 tokio-stream = "0.1"
+tower = { version = "0.5", default-features = false, features = ["util"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+tonic-health = "0.14"
 mtls-core = { path = "crates/mtls-core", version = "0.2.0" }

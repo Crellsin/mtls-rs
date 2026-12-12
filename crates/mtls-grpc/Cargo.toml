@@ -16,6 +16,15 @@ workspace = true
 
 [dependencies]
 mtls-core.workspace = true
-tonic.workspace = true
+# No tonic TLS feature: mtls-core does all TLS (tonic's would add ring or a second stack).
+tonic = { workspace = true, features = ["server", "channel"] }
 tokio-stream.workspace = true
 tokio.workspace = true
+tower.workspace = true
+hyper-util.workspace = true
+
+[dev-dependencies]
+mtls-core = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tonic = { workspace = true, features = ["router"] }
+tonic-health.workspace = true
