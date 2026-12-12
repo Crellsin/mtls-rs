@@ -348,13 +348,18 @@ async fn tls12_only_client_refused() {
 #[tokio::test]
 async fn crl_bundle_with_two_crls_loads_both() {
     let pki = TestPki::new();
-    // Fresh CRL first: webpki consults the first CRL matching the issuer, so stale-first would
-    // (correctly) fail as expired. That the second CRL is also loaded is pinned by the unit test
-    // `crl_bundle_loads_every_crl`.
-    let bundle = format!("{}\n{}", pki.crl, pki.stale_crl);
-    let trust = pki.trust().with_crl_pem(bundle.as_bytes()).unwrap();
-    let (s, _) = run_default(&pki, &pki.revoked_client, trust).await;
+    // One CRL per issuer: with only the first CRL loaded, `other_ca_client` would get
+    // `UnknownRevocationStatus`.
+    let bundle = format!("{}\n{}", pki.crl, pki.other_ca_crl);
+    let roots = format!("{}\n{}", pki.ca, pki.other_ca);
+    let trust = Trust::from_pem(roots.as_bytes())
+        .unwrap()
+        .with_crl_pem(bundle.as_bytes())
+        .unwrap();
+    let (s, _) = run_default(&pki, &pki.revoked_client, trust.clone()).await;
     assert_err!(s, Error::Tls(InvalidCertificate(CertificateError::Revoked)));
+    let (s, _) = run_default(&pki, &pki.other_ca_client, trust).await;
+    s.unwrap();
 }
 
 #[tokio::test]

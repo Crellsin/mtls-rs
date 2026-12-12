@@ -32,7 +32,7 @@
 //!
 //! - actix enforces its own TLS handshake timeout (3 s default,
 //!   `HttpServer::tls_handshake_timeout`) and concurrent-handshake cap (256 default,
-//!   `HttpServer::max_concurrent_tls_connect`); `Policy::handshake_timeout` and
+//!   `HttpServer::max_connection_rate`); `Policy::handshake_timeout` and
 //!   `Policy::max_pending_handshakes` do not apply.
 //! - ALPN is owned by actix (`http/1.1`, plus `h2` with actix-web's `http2` feature);
 //!   [`rustls_config`] clears it and `Policy::alpn` is ignored.
@@ -79,12 +79,15 @@ pub fn on_connect(conn: &dyn Any, ext: &mut Extensions) {
         return;
     };
     let (tcp, session) = tls.get_ref();
-    if let Some(peer) = tcp
+    match tcp
         .peer_addr()
         .ok()
         .and_then(|addr| PeerInfo::from_connection(addr, session).ok())
     {
-        ext.insert(peer);
+        Some(peer) => {
+            ext.insert(peer);
+        }
+        None => log::warn!("mTLS session without usable peer info; requests will get 403"),
     }
 }
 

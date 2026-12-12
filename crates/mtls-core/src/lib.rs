@@ -104,7 +104,9 @@ impl fmt::Debug for Identity {
 /// Trusted CA roots and optional CRLs.
 ///
 /// Without CRLs no revocation checking is performed. With CRLs, every issuer in a peer's chain
-/// needs a CRL, or the chain is denied.
+/// needs a CRL, or the chain is denied. One CRL per issuer: a second CRL from the same issuer is
+/// rejected, because webpki consults only the first match and a superseded CRL would hide newer
+/// revocations.
 #[derive(Debug, Clone)]
 pub struct Trust {
     roots: Arc<RootCertStore>,
@@ -128,7 +130,8 @@ impl Trust {
     }
 
     /// Add every CRL in a PEM bundle (root and intermediate CRLs may be concatenated).
-    /// A PEM with no CRL is an [`Error::Pem`].
+    /// A PEM with no CRL, or a CRL whose issuer already has one in this `Trust`, is an
+    /// [`Error::Pem`].
     pub fn with_crl_pem(mut self, crl_pem: &[u8]) -> Result<Self> {
         let crls = CertificateRevocationListDer::pem_slice_iter(crl_pem)
             .collect::<std::result::Result<Vec<_>, _>>()
@@ -136,7 +139,15 @@ impl Trust {
         if crls.is_empty() {
             return Err(Error::Pem("no CRL found".into()));
         }
-        self.crls.extend(crls);
+        for crl in crls {
+            let issuer = crl_issuer(&crl)?;
+            for have in &self.crls {
+                if crl_issuer(have)? == issuer {
+                    return Err(Error::Pem("two CRLs from the same issuer".into()));
+                }
+            }
+            self.crls.push(crl);
+        }
         Ok(self)
     }
 
@@ -145,10 +156,18 @@ impl Trust {
         Self::from_pem(&std::fs::read(path)?)
     }
 
-    /// Read a CRL from a file.
+    /// Read a PEM CRL bundle (one CRL per issuer) from a file.
     pub fn with_crl_file(self, path: impl AsRef<Path>) -> Result<Self> {
         self.with_crl_pem(&std::fs::read(path)?)
     }
+}
+
+/// Raw issuer DN of a CRL.
+fn crl_issuer(crl: &CertificateRevocationListDer<'_>) -> Result<Vec<u8>> {
+    use x509_parser::prelude::FromDer;
+    let (_, parsed) = x509_parser::revocation_list::CertificateRevocationList::from_der(crl)
+        .map_err(|_| Error::Pem("invalid CRL".into()))?;
+    Ok(parsed.tbs_cert_list.issuer.as_raw().to_vec())
 }
 
 /// Server-side TLS configuration (TLS 1.3, mandatory client certificates), built once.
@@ -386,9 +405,29 @@ mod tests {
     #[test]
     fn crl_bundle_loads_every_crl() {
         let pki = TestPki::new();
-        let bundle = format!("{}\n{}", pki.stale_crl, pki.crl);
+        let bundle = format!("{}\n{}", pki.crl, pki.other_ca_crl);
         let t = pki.trust().with_crl_pem(bundle.as_bytes()).unwrap();
         assert_eq!(t.crls.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_issuer_crls_rejected_in_one_bundle() {
+        let pki = TestPki::new();
+        let bundle = format!("{}\n{}", pki.crl, pki.stale_crl);
+        assert!(matches!(
+            pki.trust().with_crl_pem(bundle.as_bytes()).unwrap_err(),
+            Error::Pem(_)
+        ));
+    }
+
+    #[test]
+    fn duplicate_issuer_crls_rejected_across_calls() {
+        let pki = TestPki::new();
+        let t = pki.trust().with_crl_pem(pki.crl.as_bytes()).unwrap();
+        assert!(matches!(
+            t.with_crl_pem(pki.stale_crl.as_bytes()).unwrap_err(),
+            Error::Pem(_)
+        ));
     }
 
     #[test]

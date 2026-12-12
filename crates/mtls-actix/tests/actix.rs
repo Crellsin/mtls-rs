@@ -113,14 +113,14 @@ async fn pin_mismatch_is_403() {
 }
 
 #[actix_web::test]
-async fn h2_only_client_refused_and_worker_survives() {
+async fn h2_only_client_refused() {
     let pki = TestPki::new();
     let h2 = || Policy {
         alpn: vec![b"h2".to_vec()],
         ..Policy::default()
     };
     // The Server's own `Policy::alpn` must be ignored on this path too.
-    let (client, port) = start_tls(&pki, &pki.client, h2());
+    let (_client, port) = start_tls(&pki, &pki.client, h2());
     let h2_client = Client::new(pki.client.identity(), pki.trust(), h2()).unwrap();
     let err = h2_client.connect("127.0.0.1", port).await.unwrap_err();
     assert!(
@@ -132,9 +132,6 @@ async fn h2_only_client_refused_and_worker_survives() {
         ),
         "{err:?}"
     );
-    // Still serving. (actix-server restarts panicked workers, so the refusal above is the pin.)
-    let resp = get(&client, port, "").await.unwrap();
-    assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
 }
 
 #[actix_web::test]

@@ -20,6 +20,7 @@ actix-web.workspace = true
 actix-tls.workspace = true
 # Only enables `actix-rt/signal`, which actix-server (< 2.10) needs when actix-web has `default-features = false`.
 actix-rt.workspace = true
+log.workspace = true
 
 [dev-dependencies]
 mtls-core = { workspace = true, features = ["test-util"] }

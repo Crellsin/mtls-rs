@@ -169,6 +169,8 @@ impl Interceptor for MtlsInterceptor {
 /// A tonic [`Channel`] to `host:port` whose connections (and reconnections) are made by
 /// [`Client::connect`], so the client's policy, certificate and server verification apply.
 ///
+/// `host` is a bare DNS name or IP literal (no brackets, no IPv6 zone id).
+///
 /// The endpoint URI is `http://`: TLS is done by `client`, and tonic must not attempt its own.
 pub async fn connect(
     client: Arc<Client>,
@@ -184,6 +186,7 @@ pub async fn connect(
     Endpoint::from_shared(format!("http://{authority}:{port}"))?
         .connect_with_connector(tower::service_fn(move |_| {
             let (client, host) = (client.clone(), host.clone());
+            // The tonic `Uri` only supplies `:authority`; the dial target is always `host:port`.
             async move {
                 let (_, tls) = client.connect(&host, port).await?;
                 Ok::<_, mtls_core::Error>(TokioIo::new(tls))

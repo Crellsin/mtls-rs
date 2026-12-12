@@ -26,6 +26,8 @@ pub struct TestPki {
     pub crl: String,
     /// Stale CRL (signed by `ca`, `next_update` in the past) listing nothing.
     pub stale_crl: String,
+    /// Fresh empty CRL signed by `other_ca`.
+    pub other_ca_crl: String,
     /// Server identity for `localhost`, `127.0.0.1`, `::1`.
     pub server: Pem,
     /// Valid client identity.
@@ -190,6 +192,12 @@ impl TestPki {
                 -Duration::hours(1),
                 Duration::days(1),
                 vec![revoked],
+            ),
+            other_ca_crl: crl(
+                &other_issuer,
+                -Duration::hours(1),
+                Duration::days(1),
+                vec![],
             ),
             stale_crl: crl(&ca_issuer, -Duration::days(2), -Duration::days(1), vec![]),
             server,

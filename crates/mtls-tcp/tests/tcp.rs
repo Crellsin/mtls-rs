@@ -23,7 +23,7 @@ async fn start() -> (Client, TcpServer) {
 async fn echo_roundtrip() {
     let (client, mut tcp) = start().await;
     let port = tcp.local_addr().unwrap().port();
-    tokio::spawn(async move {
+    let server = tokio::spawn(async move {
         let (peer, mut s) = tcp.accept().await.unwrap();
         assert!(peer.subject.contains("test-client"), "{}", peer.subject);
         let mut buf = [0u8; 4];
@@ -38,6 +38,8 @@ async fn echo_roundtrip() {
     let mut buf = [0u8; 4];
     c.read_exact(&mut buf).await.unwrap();
     assert_eq!(&buf, b"ping");
+    drop(c);
+    server.await.unwrap();
 }
 
 #[tokio::test]
