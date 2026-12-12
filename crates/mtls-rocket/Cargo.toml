@@ -1,22 +1,19 @@
 [package]
 name = "mtls-rocket"
-version = "0.1.0"
-edition = "2021"
-authors = ["Crellsin"]
-description = "Rocket fairing for mTLS authentication with IP whitelisting"
-license = "GPL-3.0"
-repository = "https://github.com/Crellsin/mtls-rs"
-readme = "README.md"
+description = "Rocket adapter for mTLS authentication with IP whitelisting"
 keywords = ["mtls", "tls", "authentication", "rocket", "ip-whitelist"]
-categories = ["web-programming", "authentication", "api-bindings", "cryptography"]
+categories = ["web-programming", "authentication", "cryptography"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
-mtls-core = { path = "../mtls-core", version = "0.1.0" }
-rocket = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros"] }
-serde = { workspace = true }
-log = { workspace = true }
-thiserror = { workspace = true }
-
-[dev-dependencies]
-env_logger = { workspace = true }
+mtls-core.workspace = true
+rocket.workspace = true

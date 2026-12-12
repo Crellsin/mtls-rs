@@ -2,31 +2,40 @@
 resolver = "2"
 members = [
     "crates/mtls-core",
+    "crates/mtls-tcp",
     "crates/mtls-actix",
     "crates/mtls-rocket",
-    "crates/mtls-tcp",
     "crates/mtls-grpc",
-    "crates/mtls-examples",
 ]
 
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "GPL-3.0-only"
+rust-version = "1.89"
+authors = ["Crellsin"]
+repository = "https://github.com/Crellsin/mtls-rs"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
 [workspace.dependencies]
-tokio = { version = "1.0", features = ["full"] }
-rustls = "0.22.0"
-rustls-pemfile = "2.0"
-rustls-native-certs = "0.7.0"
-x509-parser = "0.15.0"
-ipnetwork = "0.20.0"
-serde = { version = "1.0", features = ["derive"] }
-serde_yaml = "0.9.0"
-toml = "0.8.0"
-thiserror = "1.0.0"
-anyhow = "1.0.0"
-log = "0.4.0"
-env_logger = "0.11.0"
-actix-web = "4.0"
-rocket = { version = "0.5.0", features = ["json"] }
-tonic = "0.11.0"
-prost = "0.12.0"
-tokio-rustls = "0.25.0"
-time = "0.3.0"
-rustls-pki-types = "0.1.0"
+tokio = { version = "1", features = ["net", "io-util", "rt", "time", "sync", "macros"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "prefer-post-quantum", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false }
+rustls-pki-types = { version = "1.16", features = ["std"] }
+x509-parser = { version = "0.18", default-features = false }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+zeroize = "1"
+ipnetwork = "0.21"
+thiserror = "2"
+log = "0.4"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+actix-web = { version = "4", default-features = false, features = ["macros", "rustls-0_23"] }
+actix-tls = { version = "3.5", default-features = false, features = ["rustls-0_23"] }
+actix-rt = { version = "2", default-features = false, features = ["signal"] }
+rocket = { version = "0.5", features = ["mtls"] }
+tonic = { version = "0.14", default-features = false }
+tokio-stream = "0.1"
+mtls-core = { path = "crates/mtls-core", version = "0.2.0" }
