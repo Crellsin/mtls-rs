@@ -46,6 +46,10 @@ impl PeerInfo {
     }
 
     /// Build from a DER certificate.
+    ///
+    /// Performs no chain or signature verification. Pass only a certificate that rustls (or your
+    /// framework's TLS layer) has already verified for this connection, and a `remote_addr` taken
+    /// from the socket; never bytes or addresses from a request header.
     pub fn from_der(remote_addr: SocketAddr, cert: CertificateDer<'static>) -> Result<Self> {
         let x = parse(&cert)?;
         let secs = x.validity().not_after.timestamp();
@@ -75,6 +79,8 @@ impl PeerInfo {
     }
 
     /// Build from the first peer certificate of a finished handshake.
+    ///
+    /// `remote_addr` must be taken from the socket, never from a request header.
     pub fn from_connection(remote_addr: SocketAddr, conn: &rustls::CommonState) -> Result<Self> {
         let first = conn
             .peer_certificates()

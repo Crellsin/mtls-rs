@@ -344,3 +344,60 @@ async fn tls12_only_client_refused() {
         Error::Tls(rustls::Error::PeerIncompatible(_))
     );
 }
+
+#[tokio::test]
+async fn crl_bundle_with_two_crls_loads_both() {
+    let pki = TestPki::new();
+    // Fresh CRL first: webpki consults the first CRL matching the issuer, so stale-first would
+    // (correctly) fail as expired. That the second CRL is also loaded is pinned by the unit test
+    // `crl_bundle_loads_every_crl`.
+    let bundle = format!("{}\n{}", pki.crl, pki.stale_crl);
+    let trust = pki.trust().with_crl_pem(bundle.as_bytes()).unwrap();
+    let (s, _) = run_default(&pki, &pki.revoked_client, trust).await;
+    assert_err!(s, Error::Tls(InvalidCertificate(CertificateError::Revoked)));
+}
+
+#[tokio::test]
+async fn client_does_not_resume_against_ticketing_server() {
+    let pki = TestPki::new();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(pki.ca.as_bytes()).unwrap())
+        .unwrap();
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        provider.clone(),
+    )
+    .build()
+    .unwrap();
+    let chain = CertificateDer::pem_slice_iter(pki.server.cert.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let key = PrivateKeyDer::from_pem_slice(pki.server.key.as_bytes()).unwrap();
+    // Default ticketing: this server does send session tickets.
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(chain, key)
+        .unwrap();
+    let acceptor = mtls_core::tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (s, _) = l.accept().await.unwrap();
+            let mut tls = acceptor.accept(s).await.unwrap();
+            tls.write_all(b"x").await.unwrap();
+            tls.flush().await.unwrap();
+        }
+    });
+    let c = cli(&pki, &pki.client, Policy::default());
+    for _ in 0..2 {
+        let (_, mut tls) = c.connect("127.0.0.1", port).await.unwrap();
+        tls.read_exact(&mut [0u8; 1]).await.unwrap();
+        assert_eq!(tls.get_ref().1.handshake_kind(), Some(HandshakeKind::Full));
+    }
+    task.await.unwrap();
+}

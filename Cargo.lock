@@ -1195,7 +1195,6 @@ dependencies = [
  "mtls-core",
  "rcgen",
  "rustls",
- "rustls-pki-types",
  "thiserror 2.0.21",
  "time",
  "tokio",

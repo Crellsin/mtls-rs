@@ -52,6 +52,9 @@ pub struct Identity {
 
 impl Identity {
     /// Parse a PEM certificate chain and a PEM private key.
+    ///
+    /// The caller's `key_pem` buffer is borrowed and not wiped by the library;
+    /// [`Identity::from_pem_files`] wipes its own buffer.
     pub fn from_pem(cert_pem: &[u8], key_pem: &[u8]) -> Result<Self> {
         let chain = CertificateDer::pem_slice_iter(cert_pem)
             .collect::<std::result::Result<Vec<_>, _>>()
@@ -99,6 +102,9 @@ impl fmt::Debug for Identity {
 }
 
 /// Trusted CA roots and optional CRLs.
+///
+/// Without CRLs no revocation checking is performed. With CRLs, every issuer in a peer's chain
+/// needs a CRL, or the chain is denied.
 #[derive(Debug, Clone)]
 pub struct Trust {
     roots: Arc<RootCertStore>,
@@ -121,10 +127,16 @@ impl Trust {
         })
     }
 
-    /// Add a PEM CRL.
+    /// Add every CRL in a PEM bundle (root and intermediate CRLs may be concatenated).
+    /// A PEM with no CRL is an [`Error::Pem`].
     pub fn with_crl_pem(mut self, crl_pem: &[u8]) -> Result<Self> {
-        self.crls
-            .push(CertificateRevocationListDer::from_pem_slice(crl_pem).map_err(pem_err)?);
+        let crls = CertificateRevocationListDer::pem_slice_iter(crl_pem)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(pem_err)?;
+        if crls.is_empty() {
+            return Err(Error::Pem("no CRL found".into()));
+        }
+        self.crls.extend(crls);
         Ok(self)
     }
 
@@ -187,9 +199,10 @@ impl Server {
     }
 
     /// Run [`Server::accept`] on every connection from `listener`, each in its own task, and
-    /// deliver verified connections on the returned channel. At most `max_pending_handshakes`
-    /// connections are handshaking or waiting to be sent at once; beyond that, new connections
-    /// wait in the kernel accept backlog. Rejected connections are logged at debug level and
+    /// deliver verified connections on the returned channel. Up to `max_pending_handshakes`
+    /// connections are handshaking or blocked on send, plus up to `max_pending_handshakes`
+    /// verified streams buffered in the channel; beyond that, new connections wait in the
+    /// kernel accept backlog. Rejected connections are logged at debug level and
     /// dropped. The loop stops, closing the listener, when the receiver is dropped.
     ///
     /// # Panics
@@ -200,6 +213,7 @@ impl Server {
         listener: TcpListener,
     ) -> mpsc::Receiver<(PeerInfo, server::TlsStream<TcpStream>)> {
         let cap = self.policy.max_pending_handshakes;
+        assert!(cap > 0, "Policy::max_pending_handshakes must be > 0");
         let (tx, rx) = mpsc::channel(cap);
         let slots = Arc::new(Semaphore::new(cap));
         tokio::spawn(async move {
@@ -370,12 +384,30 @@ mod tests {
     }
 
     #[test]
+    fn crl_bundle_loads_every_crl() {
+        let pki = TestPki::new();
+        let bundle = format!("{}\n{}", pki.stale_crl, pki.crl);
+        let t = pki.trust().with_crl_pem(bundle.as_bytes()).unwrap();
+        assert_eq!(t.crls.len(), 2);
+    }
+
+    #[test]
+    fn crl_pem_without_crl_is_error() {
+        let pki = TestPki::new();
+        assert!(matches!(
+            pki.trust().with_crl_pem(b"").unwrap_err(),
+            Error::Pem(_)
+        ));
+    }
+
+    #[test]
     fn server_config_is_hardened() {
         let pki = TestPki::new();
         let s = Server::new(pki.server.identity(), pki.trust(), policy()).unwrap();
         let c = s.server_config();
         assert_eq!(c.send_tls13_tickets, 0);
         assert_eq!(c.max_early_data_size, 0);
+        assert!(!c.session_storage.can_cache());
         assert_eq!(c.alpn_protocols, policy().alpn);
         assert_eq!(s.policy().alpn, policy().alpn);
     }

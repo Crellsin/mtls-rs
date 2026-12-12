@@ -14,8 +14,14 @@ pub struct Policy {
     /// Allowed SHA-256 hashes of the peer certificate SubjectPublicKeyInfo.
     pub spki_pins: Option<Vec<[u8; 32]>>,
     /// Maximum time for a TLS handshake.
+    ///
+    /// Enforced by `Server::accept`, `Server::spawn_accept_loop` and `Client::connect` only.
+    /// Adapters whose framework owns the accept loop (actix, rocket) apply the framework's own limits.
     pub handshake_timeout: Duration,
     /// Maximum number of concurrent in-flight handshakes.
+    ///
+    /// Enforced by `Server::accept`, `Server::spawn_accept_loop` and `Client::connect` only.
+    /// Adapters whose framework owns the accept loop (actix, rocket) apply the framework's own limits.
     pub max_pending_handshakes: usize,
     /// ALPN protocols to offer/accept.
     pub alpn: Vec<Vec<u8>>,
