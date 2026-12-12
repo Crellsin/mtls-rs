@@ -1,9 +1,9 @@
 //! Rocket adapter: a fail-closed request guard over Rocket's own mutual TLS.
 //!
-//! Rocket 0.5 terminates TLS itself, on rustls 0.21, and verifies the client chain against
-//! `tls.mutual.ca_certs`. This crate cannot reach that handshake; [`MtlsPeer`] adds the
-//! [`Policy`] IP allow-list and SPKI pins after it, from the certificate Rocket verified and the
-//! socket address.
+//! Rocket 0.5 terminates TLS itself (rustls 0.23 on the `ring` provider as of 0.5.4) and
+//! verifies the client chain against `tls.mutual.ca_certs`. This crate cannot reach that
+//! handshake or its configuration; [`MtlsPeer`] adds the [`Policy`] IP allow-list and SPKI pins
+//! after it, from the certificate Rocket verified and the socket address.
 //!
 //! ```no_run
 //! use mtls_core::Policy;
@@ -22,13 +22,25 @@
 //!
 //! # Limits on this path
 //!
-//! - **No revocation.** Rocket 0.5's rustls 0.21 has no CRL support, so revoked client
+//! Rocket builds its own TLS server config, so unlike the other mtls-rs adapters:
+//!
+//! - **No revocation checking.** Rocket exposes no CRL configuration, so revoked client
 //!   certificates are accepted; `Trust::with_crl_pem` and friends do not apply here.
+//! - **Session resumption is on.** Rocket's listener keeps a 1024-entry session cache and issues
+//!   session tickets; a resumed session reuses the client certificate verified at the original
+//!   handshake without verifying it again.
+//! - **No post-quantum key exchange.** The `ring` provider offers only X25519, P-256 and P-384,
+//!   not the hybrid X25519MLKEM768 the aws-lc-rs adapters negotiate.
+//! - **TLS 1.2 is on by default.** Set `tls.ciphers` to `CipherSuite::TLS_V13_SET` for TLS 1.3
+//!   only.
+//!
+//! Also:
+//!
 //! - Set `tls.mutual.mandatory = true` in the Rocket config so clients without a certificate
-//!   are refused at the handshake. Rocket negotiates TLS 1.2 by default; set `tls.ciphers` to
-//!   `CipherSuite::TLS_V13_SET` for TLS 1.3 only.
+//!   are refused at the handshake.
 //! - IP decisions use the socket address ([`Request::remote`]) only. `X-Real-IP` and Rocket's
 //!   `client_ip()` are never read; behind a reverse proxy the checked address is the proxy's.
+//!   Do not call `Request::set_remote` in a fairing: the guard trusts `remote()`.
 //! - Only routes that take [`MtlsPeer`] are protected. A route without the guard is
 //!   unauthenticated, even when `tls.mutual.mandatory` is set: Rocket checks the chain, not the
 //!   [`Policy`].
