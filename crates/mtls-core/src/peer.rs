@@ -35,16 +35,16 @@ fn parse(der: &[u8]) -> Result<X509Certificate<'_>> {
         .map_err(|_| Error::Certificate("malformed X.509 certificate".into()))
 }
 
-/// SHA-256 of the certificate's SubjectPublicKeyInfo DER; the one hash all pin checks use.
-pub fn spki_of(der: &[u8]) -> Result<[u8; 32]> {
-    let cert = parse(der)?;
-    let d = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, cert.public_key().raw);
-    d.as_ref()
-        .try_into()
-        .map_err(|_| Error::Certificate("unexpected digest length".into()))
-}
-
 impl PeerInfo {
+    /// SHA-256 of the certificate's SubjectPublicKeyInfo DER; the one hash all pin checks use.
+    pub fn spki_of(der: &[u8]) -> Result<[u8; 32]> {
+        let cert = parse(der)?;
+        let d = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, cert.public_key().raw);
+        d.as_ref()
+            .try_into()
+            .map_err(|_| Error::Certificate("unexpected digest length".into()))
+    }
+
     /// Build from a DER certificate.
     pub fn from_der(remote_addr: SocketAddr, cert: CertificateDer<'static>) -> Result<Self> {
         let x = parse(&cert)?;
@@ -63,7 +63,7 @@ impl PeerInfo {
             Err(_) => return Err(Error::Certificate("malformed subjectAltName".into())),
         };
         let subject = x.subject().to_string();
-        let spki_sha256 = spki_of(&cert)?;
+        let spki_sha256 = Self::spki_of(&cert)?;
         Ok(Self {
             remote_addr,
             cert,
@@ -137,9 +137,13 @@ mod tests {
         let p = PeerInfo::from_der(addr(), der.clone()).unwrap();
         assert!(p.subject.contains("test-client"), "{}", p.subject);
         assert_eq!(p.sans, vec!["DNS:client.test".to_string()]);
-        assert_eq!(p.spki_sha256, spki_of(&der).unwrap());
+        assert_eq!(p.spki_sha256, PeerInfo::spki_of(&der).unwrap());
         assert!(p.not_after > SystemTime::now());
-        assert!(!format!("{p:?}").contains("PeerInfo { cert"));
+        let dbg = format!("{p:?}");
+        assert!(!dbg.contains("cert:"), "{dbg}");
+        let hex: String = p.spki_sha256.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex.len(), 64);
+        assert!(dbg.contains(&hex), "{dbg}");
     }
 
     #[test]
@@ -150,7 +154,7 @@ mod tests {
             &aws_lc_rs::digest::SHA256,
             &rcgen::PublicKeyData::subject_public_key_info(&kp),
         );
-        assert_eq!(spki_of(&der).unwrap().as_slice(), want.as_ref());
+        assert_eq!(PeerInfo::spki_of(&der).unwrap().as_slice(), want.as_ref());
     }
 
     #[test]
@@ -160,6 +164,9 @@ mod tests {
             PeerInfo::from_der(addr(), der.clone()),
             Err(Error::Certificate(_))
         ));
-        assert!(matches!(spki_of(&der), Err(Error::Certificate(_))));
+        assert!(matches!(
+            PeerInfo::spki_of(&der),
+            Err(Error::Certificate(_))
+        ));
     }
 }
