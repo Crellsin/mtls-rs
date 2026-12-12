@@ -21,8 +21,12 @@ use rustls::{
     server::{NoServerSessionStorage, WebPkiClientVerifier},
     ClientConfig, RootCertStore, ServerConfig,
 };
-use std::{fmt, net::SocketAddr, path::Path, sync::Arc};
-use tokio::{net::TcpStream, time::timeout};
+use std::{fmt, net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::{mpsc, Semaphore},
+    time::{sleep, timeout},
+};
 use tokio_rustls::{client, server, TlsAcceptor, TlsConnector};
 use zeroize::Zeroizing;
 
@@ -180,6 +184,56 @@ impl Server {
         let peer = PeerInfo::from_connection(addr, tls.get_ref().1)?;
         self.policy.check_pin(&peer.spki_sha256)?;
         Ok((peer, tls))
+    }
+
+    /// Run [`Server::accept`] on every connection from `listener`, each in its own task, and
+    /// deliver verified connections on the returned channel. At most `max_pending_handshakes`
+    /// connections are handshaking or waiting to be sent at once; beyond that, new connections
+    /// wait in the kernel accept backlog. Rejected connections are logged at debug level and
+    /// dropped. The loop stops, closing the listener, when the receiver is dropped.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime, or if `max_pending_handshakes` is 0.
+    pub fn spawn_accept_loop(
+        self: Arc<Self>,
+        listener: TcpListener,
+    ) -> mpsc::Receiver<(PeerInfo, server::TlsStream<TcpStream>)> {
+        let cap = self.policy.max_pending_handshakes;
+        let (tx, rx) = mpsc::channel(cap);
+        let slots = Arc::new(Semaphore::new(cap));
+        tokio::spawn(async move {
+            loop {
+                let (slot, accepted) = tokio::select! {
+                    biased;
+                    () = tx.closed() => return,
+                    next = async {
+                        let slot = slots.clone().acquire_owned().await;
+                        (slot, listener.accept().await)
+                    } => next,
+                };
+                let slot = slot.expect("semaphore is never closed");
+                match accepted {
+                    Ok((stream, addr)) => {
+                        let (server, tx) = (self.clone(), tx.clone());
+                        tokio::spawn(async move {
+                            match server.accept(stream).await {
+                                // A failed send means the loop is shutting down: drop it.
+                                Ok(conn) => drop(tx.send(conn).await),
+                                Err(e) => log::debug!("rejected connection from {addr}: {e}"),
+                            }
+                            // Held until here so a slow receiver backs up into the listener.
+                            drop(slot);
+                        });
+                    }
+                    Err(e) => {
+                        log::warn!("accept failed: {e}");
+                        sleep(Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        });
+        rx
     }
 
     /// The shared rustls config.
