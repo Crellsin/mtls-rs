@@ -102,7 +102,10 @@ mod tests {
     #[test]
     fn v4_only_list_denies_native_v6() {
         let p = nets(&["10.0.0.0/8"]);
-        assert!(matches!(p.check_ip(ip("2001:db8::1")), Err(Error::IpDenied(_))));
+        assert!(matches!(
+            p.check_ip(ip("2001:db8::1")),
+            Err(Error::IpDenied(_))
+        ));
         assert!(p.check_ip(ip("10.1.2.3")).is_ok());
     }
 
@@ -143,7 +146,13 @@ mod tests {
         assert_eq!(parse_pin(&plain).unwrap(), [0xab; 32]);
         assert_eq!(parse_pin(&colon).unwrap(), [0xab; 32]);
         assert!(matches!(parse_pin(&plain[..63]), Err(Error::InvalidPin(_))));
-        assert!(matches!(parse_pin(&"zz".repeat(32)), Err(Error::InvalidPin(_))));
-        assert!(matches!(parse_pin(&"+1".repeat(32)), Err(Error::InvalidPin(_))));
+        assert!(matches!(
+            parse_pin(&"zz".repeat(32)),
+            Err(Error::InvalidPin(_))
+        ));
+        assert!(matches!(
+            parse_pin(&"+1".repeat(32)),
+            Err(Error::InvalidPin(_))
+        ));
     }
 }
