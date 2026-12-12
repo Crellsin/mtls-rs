@@ -15,11 +15,15 @@ pub use tokio_rustls;
 
 use rustls::{
     client::{Resumption, WebPkiServerVerifier},
-    pki_types::{pem::PemObject, CertificateDer, CertificateRevocationListDer, PrivateKeyDer},
+    pki_types::{
+        pem::PemObject, CertificateDer, CertificateRevocationListDer, PrivateKeyDer, ServerName,
+    },
     server::{NoServerSessionStorage, WebPkiClientVerifier},
     ClientConfig, RootCertStore, ServerConfig,
 };
-use std::{fmt, path::Path, sync::Arc};
+use std::{fmt, net::SocketAddr, path::Path, sync::Arc};
+use tokio::{net::TcpStream, time::timeout};
+use tokio_rustls::{client, server, TlsAcceptor, TlsConnector};
 use zeroize::Zeroizing;
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
@@ -28,6 +32,12 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 
 fn pem_err(e: impl fmt::Display) -> Error {
     Error::Pem(e.to_string())
+}
+
+/// tokio-rustls wraps TLS failures in `io::Error`; unwrap them so callers see `Error::Tls`.
+fn handshake_err(e: std::io::Error) -> Error {
+    e.downcast::<rustls::Error>()
+        .map_or_else(Error::Io, Error::Tls)
 }
 
 /// A certificate chain (leaf first) and its private key. The key is zeroized on drop.
@@ -154,6 +164,24 @@ impl Server {
         })
     }
 
+    /// Verify one inbound connection: IP allow-list on the socket address (before any TLS
+    /// byte), TLS handshake under `handshake_timeout`, then the SPKI pin check.
+    pub async fn accept(
+        &self,
+        stream: TcpStream,
+    ) -> Result<(PeerInfo, server::TlsStream<TcpStream>)> {
+        let addr = stream.peer_addr()?;
+        self.policy.check_ip(addr.ip())?;
+        let acceptor = TlsAcceptor::from(self.config.clone());
+        let tls = timeout(self.policy.handshake_timeout, acceptor.accept(stream))
+            .await
+            .map_err(|_| Error::Timeout)?
+            .map_err(handshake_err)?;
+        let peer = PeerInfo::from_connection(addr, tls.get_ref().1)?;
+        self.policy.check_pin(&peer.spki_sha256)?;
+        Ok((peer, tls))
+    }
+
     /// The shared rustls config.
     pub fn server_config(&self) -> Arc<ServerConfig> {
         self.config.clone()
@@ -199,6 +227,54 @@ impl Client {
             config: Arc::new(config),
             policy,
         })
+    }
+
+    /// Resolve `host`, dial only allow-listed addresses (resolver order, falling through on TCP
+    /// failure) and run the TLS handshake, all under `handshake_timeout`; then check pins.
+    pub async fn connect(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<(PeerInfo, client::TlsStream<TcpStream>)> {
+        let name = ServerName::try_from(host.to_owned())
+            .map_err(|_| Error::InvalidServerName(host.to_owned()))?;
+        let (addr, tls) = timeout(self.policy.handshake_timeout, self.dial(name, host, port))
+            .await
+            .map_err(|_| Error::Timeout)??;
+        let peer = PeerInfo::from_connection(addr, tls.get_ref().1)?;
+        self.policy.check_pin(&peer.spki_sha256)?;
+        Ok((peer, tls))
+    }
+
+    async fn dial(
+        &self,
+        name: ServerName<'static>,
+        host: &str,
+        port: u16,
+    ) -> Result<(SocketAddr, client::TlsStream<TcpStream>)> {
+        let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|e| Error::Dns(e.to_string()))?
+            .collect();
+        let first = resolved
+            .first()
+            .ok_or_else(|| Error::Dns(format!("no addresses for {host}")))?;
+        let allowed: Vec<SocketAddr> = resolved
+            .iter()
+            .copied()
+            .filter(|a| self.policy.check_ip(a.ip()).is_ok())
+            .collect();
+        if allowed.is_empty() {
+            return Err(Error::IpDenied(first.ip()));
+        }
+        // Tries each address in order and keeps the first that connects.
+        let tcp = TcpStream::connect(&allowed[..]).await?;
+        let addr = tcp.peer_addr()?;
+        let tls = TlsConnector::from(self.config.clone())
+            .connect(name, tcp)
+            .await
+            .map_err(handshake_err)?;
+        Ok((addr, tls))
     }
 
     /// The shared rustls config.

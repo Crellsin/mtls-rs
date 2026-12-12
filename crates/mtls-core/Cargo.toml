@@ -34,3 +34,6 @@ test-util = ["dep:rcgen", "dep:time"]
 
 [dev-dependencies]
 mtls-core = { path = ".", features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+# `tls12` only so the refusal test can build a TLS 1.2 client; never in normal deps.
+rustls = { workspace = true, features = ["tls12"] }
