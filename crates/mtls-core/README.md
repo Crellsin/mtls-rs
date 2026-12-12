@@ -59,7 +59,9 @@ also buffer up to 256 verified streams).
 CRLs from the same issuer in one `Trust` are rejected with `Error::Pem`, because webpki
 consults only the first. CRLs partitioned by issuing distribution point are therefore not
 supported: merge them into one CRL per issuer. A CRL that x509-parser or webpki cannot parse
-fails at load.
+fails at load. Configs are built once, so to rotate a CRL build a new `Trust` and a new
+`Server`/`Client`. When a loaded CRL passes its `nextUpdate`, every peer of that issuer is denied
+until then.
 
 ## Private keys
 

@@ -52,7 +52,8 @@ They do not defend against:
 | Private keys | in `Zeroizing`, only in `Identity` | Debug output prints no key bytes |
 
 CRLs partitioned by issuing distribution point are not supported: merge them into one CRL per
-issuer.
+issuer. Configs are built once, so rotate a CRL by building a new `Trust` and `Server`/`Client`;
+when a loaded CRL passes its `nextUpdate`, every peer of that issuer is denied until then.
 
 Unix key files readable by group or others log a warning but are not refused. In Kubernetes,
 mount key secrets with `defaultMode: 0400`. `Identity::from_pem` does not wipe the buffer you
@@ -81,6 +82,8 @@ or git sources are denied, and licenses must be on an allow list. CI runs fmt, c
 `-D warnings`, tests, cargo-deny, cargo-audit, an MSRV 1.89 check and a publish dry run. A CI
 gate keeps `ring` out of mtls-core, mtls-tcp, mtls-actix and mtls-grpc (it enters only through
 Rocket), and another rejects rustls 0.21 and 0.22. `unsafe_code` is forbidden workspace-wide.
+`aws-lc-rs` is built with its `prebuilt-nasm` feature (prebuilt assembler objects used on Windows
+MSVC when nasm is absent), which is a binary build input.
 
 ## Reporting a vulnerability
 

@@ -27,6 +27,9 @@ log.workspace = true
 rcgen = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
 
+[package.metadata.docs.rs]
+features = ["test-util"]
+
 [features]
 # Run-time certificate factory for tests (`mtls_core::test_util`).
 test-util = ["dep:rcgen", "dep:time"]

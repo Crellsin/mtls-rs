@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 - Unreleased
+## 0.2.0 - 2026-12-12
 
 0.1.0 is unsupported and will be yanked. Do not use it.
 

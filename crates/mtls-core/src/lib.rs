@@ -110,10 +110,19 @@ impl fmt::Debug for Identity {
 ///
 /// CRLs partitioned by issuing distribution point are not supported: merge them into one CRL
 /// per issuer.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Trust {
     roots: Arc<RootCertStore>,
     crls: Vec<CertificateRevocationListDer<'static>>,
+}
+
+impl fmt::Debug for Trust {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Trust")
+            .field("roots", &self.roots.len())
+            .field("crls", &self.crls.len())
+            .finish()
+    }
 }
 
 impl Trust {
@@ -473,6 +482,8 @@ mod tests {
         for d in [format!("{s:?}"), format!("{c:?}")] {
             assert!(!d.contains("config") && !d.contains("key"));
         }
+        let t = pki.trust();
+        assert_eq!(format!("{t:?}"), "Trust { roots: 1, crls: 0 }");
         let dbg = format!("{id:?}{s:?}{c:?}");
         assert!(dbg.contains("Identity") && dbg.contains("Server") && dbg.contains("Client"));
         let body: String = pki
