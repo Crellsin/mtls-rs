@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: [master, 'release/**']
   pull_request:
 
 permissions:
@@ -23,17 +24,15 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - name: ring gate (ring only via mtls-rocket)
+        shell: bash
         run: |
-          out=$(cargo tree --locked -e normal -i ring -p mtls-core -p mtls-tcp -p mtls-actix -p mtls-grpc 2>&1 || true)
-          echo "$out"
-          if echo "$out" | grep -qE '^ring v'; then echo "ring reachable"; exit 1; fi
-      - name: old rustls gate (no rustls 0.21 / 0.22 anywhere)
+          tree=$(cargo tree --locked -e normal --prefix none -p mtls-core -p mtls-tcp -p mtls-actix -p mtls-grpc) || exit 1
+          ! grep -E '^ring v' <<<"$tree"
+      - name: old rustls gate (no rustls 0.21 / 0.22 anywhere, incl. dev/build)
+        shell: bash
         run: |
-          for v in 0.21 0.22; do
-            if cargo tree --locked -e normal -i "rustls@$v" --workspace; then
-              echo "rustls $v is in the tree"; exit 1
-            fi
-          done
+          tree=$(cargo tree --locked --workspace --prefix none) || exit 1
+          ! grep -E '^rustls v0\.(21|22)\.' <<<"$tree"
       - run: cargo publish --workspace --dry-run --locked
 
   deny:
