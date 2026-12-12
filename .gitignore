@@ -26,3 +26,9 @@ PUBLISHING_TRACKING.md
 
 # Claude Code worktrees (session-local)
 .claude/worktrees/
+
+# Local-only AI workflow files (never committed)
+/brain/
+/.claude/
+/CLAUDE.md
+/docs/superpowers/
