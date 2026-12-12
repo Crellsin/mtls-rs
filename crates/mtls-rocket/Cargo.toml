@@ -17,3 +17,6 @@ workspace = true
 [dependencies]
 mtls-core.workspace = true
 rocket.workspace = true
+
+[dev-dependencies]
+mtls-core = { workspace = true, features = ["test-util"] }
