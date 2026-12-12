@@ -106,6 +106,13 @@ fn crl(
     .unwrap()
 }
 
+impl Pem {
+    /// Parse into an [`Identity`](crate::Identity).
+    pub fn identity(&self) -> crate::Identity {
+        crate::Identity::from_pem(self.cert.as_bytes(), self.key.as_bytes()).unwrap()
+    }
+}
+
 impl Default for TestPki {
     fn default() -> Self {
         Self::new()
@@ -113,6 +120,11 @@ impl Default for TestPki {
 }
 
 impl TestPki {
+    /// Trust anchored at `ca` (no CRLs).
+    pub fn trust(&self) -> crate::Trust {
+        crate::Trust::from_pem(self.ca.as_bytes()).unwrap()
+    }
+
     /// Generate a fresh PKI. Panics on failure (test-only).
     pub fn new() -> Self {
         let ca_key = KeyPair::generate().unwrap();
@@ -219,6 +231,9 @@ mod tests {
             .iter()
             .map(|d| X509Certificate::from_der(d).unwrap().1)
             .collect();
+        let [server, client, expired, ..] = &certs[..] else {
+            panic!("expected six certs")
+        };
         for i in 0..certs.len() {
             for j in i + 1..certs.len() {
                 assert_ne!(
@@ -228,7 +243,7 @@ mod tests {
                 );
             }
         }
-        let sans = certs[0].subject_alternative_name().unwrap().unwrap();
+        let sans = server.subject_alternative_name().unwrap().unwrap();
         let names = &sans.value.general_names;
         let mut v6 = [0u8; 16];
         v6[15] = 1;
@@ -236,14 +251,14 @@ mod tests {
         assert!(names.contains(&GeneralName::IPAddress(&[127, 0, 0, 1])));
         assert!(names.contains(&GeneralName::IPAddress(&v6)));
         assert!(
-            certs[1]
+            client
                 .extended_key_usage()
                 .unwrap()
                 .unwrap()
                 .value
                 .client_auth
         );
-        assert!(certs[2].validity().not_after < ASN1Time::now());
+        assert!(expired.validity().not_after < ASN1Time::now());
         assert_eq!(
             pki.intermediate_client
                 .cert

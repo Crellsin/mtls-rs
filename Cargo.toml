@@ -28,6 +28,7 @@ rustls-pki-types = { version = "1.16", features = ["std"] }
 x509-parser = { version = "0.18", default-features = false }
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 zeroize = "1"
+time = { version = "0.3", default-features = false, features = ["std"] }
 ipnetwork = "0.21"
 thiserror = "2"
 log = "0.4"
