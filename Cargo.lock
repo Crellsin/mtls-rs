@@ -1227,7 +1227,6 @@ version = "0.2.0"
 dependencies = [
  "mtls-core",
  "tokio",
- "tokio-rustls",
 ]
 
 [[package]]
