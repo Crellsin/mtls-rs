@@ -25,3 +25,12 @@ zeroize.workspace = true
 ipnetwork.workspace = true
 thiserror.workspace = true
 log.workspace = true
+rcgen = { workspace = true, optional = true }
+time = { version = "0.3", default-features = false, features = ["std"], optional = true }
+
+[features]
+# Run-time certificate factory for tests (`mtls_core::test_util`).
+test-util = ["dep:rcgen", "dep:time"]
+
+[dev-dependencies]
+mtls-core = { path = ".", features = ["test-util"] }
