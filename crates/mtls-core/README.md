@@ -1,160 +1,75 @@
 # mtls-core
 
-Core mTLS authentication library with IP whitelisting for Rust applications.
+Mutual TLS for Rust servers and clients: TLS 1.3 only, aws-lc-rs crypto provider, client
+certificates required, an optional IP allow-list and optional SPKI pins. The adapter crates
+(`mtls-tcp`, `mtls-actix`, `mtls-rocket`, `mtls-grpc`) build on it.
 
-## Overview
+## What it verifies
 
-`mtls-core` provides a robust, async-first library for mutual TLS (mTLS) authentication with built-in IP whitelisting capabilities. It's designed to be framework-agnostic and can be used with various Rust web frameworks and network protocols.
+- The peer certificate chain, against the CA roots in `Trust` (rustls and webpki; this crate
+  does no chain checking of its own).
+- Revocation, if you supply CRLs: every issuer in the peer's chain needs a CRL, otherwise the
+  chain is denied. A CRL past its `nextUpdate` is refused. Without CRLs there is no revocation
+  checking.
+- The peer's socket IP against `Policy::allowed_networks`, before any TLS byte on the server and
+  for every resolved address before dialing on the client.
+- Optional SHA-256 pins of the peer certificate's SubjectPublicKeyInfo, after chain validation.
+
+The IP comes from the socket, never from a header.
+
+## Example
+
+```no_run
+use mtls_core::{Client, Identity, Policy, Server, Trust};
+use std::sync::Arc;
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let trust = Trust::from_pem_file("ca.pem")?;
+
+    // Server: accept one verified connection.
+    let identity = Identity::from_pem_files("server.pem", "server.key")?;
+    let server = Arc::new(Server::new(identity, trust.clone(), Policy::default())?);
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:8443").await?;
+    let mut verified = server.spawn_accept_loop(listener);
+    if let Some((peer, _stream)) = verified.recv().await {
+        println!("client {}", peer.subject);
+    }
+
+    // Client.
+    let identity = Identity::from_pem_files("client.pem", "client.key")?;
+    let client = Client::new(identity, trust, Policy::default())?;
+    let (peer, _stream) = client.connect("server.example", 8443).await?;
+    println!("server {}", peer.subject);
+    Ok(())
+}
+```
+
+## Policy
+
+`Policy::allowed_networks`: `None` means no filtering, `Some(vec![])` denies everyone (fail
+closed). IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) are matched as IPv4.
+`Policy::spki_pins` holds pins; `mtls_core::parse_pin` reads 64 hex characters, optionally
+separated by `:`. `Policy::handshake_timeout` defaults to 10 s and
+`Policy::max_pending_handshakes` to 256 (0 panics).
+
+## CRLs
+
+`Trust::with_crl_pem` and `Trust::with_crl_file` take a PEM bundle with one CRL per issuer. Two
+CRLs from the same issuer in one `Trust` are rejected with `Error::Pem`, because webpki
+consults only the first. CRLs partitioned by issuing distribution point are therefore not
+supported: merge them into one CRL per issuer. A CRL that x509-parser or webpki cannot parse
+fails at load.
+
+## Private keys
+
+Only `Identity` holds private-key bytes, in `Zeroizing`. `Identity::from_pem_files` wipes its
+read buffer; `Identity::from_pem` does not wipe the buffer you pass in. On Unix a key file
+readable by group or others logs a warning (it is not refused). `Debug` output of `Identity`,
+`Server`, `Client` and `PeerInfo` contains no key or certificate bytes.
 
 ## Features
 
-- **Certificate Management**: Load and validate X.509 certificates for both clients and servers
-- **IP Whitelisting**: Flexible CIDR-based IP validation for IPv4 and IPv6
-- **Secure Socket Factory**: Create TLS-secured sockets with automatic certificate validation
-- **Connection Validator**: High-level orchestrator for validating incoming and outgoing connections
-- **Multiple Backends**: Built-in support for rustls (default) with extensible backend architecture
-- **Async/Await**: Fully async using Tokio
+`test-util` exposes `mtls_core::test_util::TestPki`, which generates certificates at run time
+for tests. Do not enable it in production builds.
 
-## Quick Start
-
-Add to your `Cargo.toml`:
-
-```toml
-[dependencies]
-mtls-core = "0.1.0"
-```
-
-### Server Example
-
-```rust
-use mtls_core::validator::ConnectionValidator;
-use mtls_core::config::ServerConfig;
-use std::path::Path;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let server_config = ServerConfig::new(
-        Path::new("certs/server.crt"),
-        Path::new("certs/server.key"),
-        Path::new("certs/ca.crt"),
-    );
-
-    let validator = ConnectionValidator::create_for_server(server_config)?;
-    
-    // Use validator to validate incoming connections
-    // (See TCP adapter or framework-specific adapters for complete examples)
-    Ok(())
-}
-```
-
-### Client Example
-
-```rust
-use mtls_core::validator::ConnectionValidator;
-use mtls_core::config::ClientConfig;
-use std::path::Path;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let client_config = ClientConfig::new(
-        Path::new("certs/client.crt"),
-        Path::new("certs/client.key"),
-    )
-    .with_ca_cert_path(Path::new("certs/ca.crt"));
-
-    let validator = ConnectionValidator::create_for_client(client_config)?;
-    
-    // Validate outgoing connection
-    let result = validator.validate_outgoing("example.com", 443).await?;
-    
-    if result.is_valid {
-        println!("Connection validated successfully!");
-    } else {
-        eprintln!("Connection validation failed: {:?}", result.failure_reason);
-    }
-    
-    Ok(())
-}
-```
-
-## Architecture
-
-### Core Components
-
-1. **CertificateManager**: Handles loading, parsing, and validation of X.509 certificates
-2. **IPWhitelistValidator**: Validates IP addresses against configured CIDR ranges
-3. **SecureSocketFactory**: Creates TLS-secured sockets with proper client/server authentication
-4. **ConnectionValidator**: High-level API that orchestrates certificate and IP validation
-5. **TlsConfig**: Configuration for TLS parameters and certificate management
-
-### Adapter Crates
-
-For framework-specific integration, see:
-
-- `mtls-actix`: Actix Web middleware
-- `mtls-rocket`: Rocket fairing
-- `mtls-tcp`: Raw TCP adapter
-- `mtls-grpc`: gRPC (tonic) adapter
-
-## Configuration
-
-### Server Configuration
-
-```rust
-use mtls_core::config::ServerConfig;
-use ipnetwork::IpNetwork;
-
-let config = ServerConfig::new(
-    Path::new("server.crt"),
-    Path::new("server.key"),
-    Path::new("ca.crt"),
-)
-.with_client_ipv4_whitelist(vec![
-    IpNetwork::new("192.168.1.0".parse()?, 24)?,
-    IpNetwork::new("10.0.0.0".parse()?, 8)?,
-])
-.with_require_client_auth(true);
-```
-
-### Client Configuration
-
-```rust
-use mtls_core::config::ClientConfig;
-
-let config = ClientConfig::new(
-    Path::new("client.crt"),
-    Path::new("client.key"),
-)
-.with_ca_cert_path(Path::new("ca.crt"))
-.with_verify_server(true);
-```
-
-## Error Handling
-
-The library uses a comprehensive error type `MtlsError` that covers all possible failure modes:
-
-- Certificate parsing and validation errors
-- IP whitelist validation failures
-- TLS configuration and handshake errors
-- I/O and network errors
-
-## Testing
-
-Run the test suite:
-
-```bash
-cargo test --workspace
-```
-
-The project includes comprehensive integration tests with pre-generated test certificates.
-
-## License
-
-licensed under:
-
-- GNU GPL-3.0 license
-
-
-## Contributing
-
-Contributions are welcome! Please see the main project repository for contribution guidelines.
+See the workspace `SECURITY.md` for the threat model and defaults.

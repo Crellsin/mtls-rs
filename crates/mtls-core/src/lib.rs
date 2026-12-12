@@ -1,4 +1,4 @@
-//! Core mTLS primitives (TLS 1.3, aws-lc-rs) with IP allow-listing and certificate pinning.
+#![doc = include_str!("../README.md")]
 
 pub mod error;
 pub mod peer;
@@ -107,6 +107,9 @@ impl fmt::Debug for Identity {
 /// needs a CRL, or the chain is denied. One CRL per issuer: a second CRL from the same issuer is
 /// rejected, because webpki consults only the first match and a superseded CRL would hide newer
 /// revocations.
+///
+/// CRLs partitioned by issuing distribution point are not supported: merge them into one CRL
+/// per issuer.
 #[derive(Debug, Clone)]
 pub struct Trust {
     roots: Arc<RootCertStore>,

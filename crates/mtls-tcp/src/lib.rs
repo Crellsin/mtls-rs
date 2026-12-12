@@ -1,8 +1,4 @@
-//! Raw TCP convenience wrapper over the `mtls-core` bounded accept loop.
-//!
-//! [`TcpServer`] binds a listener and hands out verified `(PeerInfo, TlsStream)` pairs. All
-//! verification (IP check before TLS, TLS 1.3 handshake with client certificates, pins, CRLs)
-//! happens in `mtls-core`; this crate adds none of its own. Clients use [`Client`] directly.
+#![doc = include_str!("../README.md")]
 
 use mtls_core::tokio_rustls::server::TlsStream;
 pub use mtls_core::{Client, PeerInfo, Server};

@@ -1,103 +1,89 @@
-# Security Considerations for mTLS-rs
+# Security
 
-This document outlines security considerations for using the `mtls-rs` crate and its adapters.
+## Supported versions
 
-## Overview
+| Version | Supported |
+|---|---|
+| 0.2.x | yes |
+| 0.1.x | no; to be yanked. It had security defects, see CHANGELOG.md |
 
-`mtls-rs` provides mutual TLS (mTLS) authentication with IP whitelisting for Rust applications. It is designed to secure network communications by ensuring both client and server authenticate each other using X.509 certificates, with additional IP-based access control.
+## Threat model
 
-## Certificate Security
+mTLS plus the IP allow-list defend against:
 
-### Certificate Validation
-- **Chain Validation**: The library validates certificate chains against a trusted root CA. Ensure your CA certificates are securely stored and managed.
-- **Key Usage**: Certificates are validated for appropriate key usage (digitalSignature, keyEncipherment, etc.) based on RFC 5280.
-- **Extended Key Usage**: Server certificates require `serverAuth` and client certificates require `clientAuth` for proper validation.
-- **Certificate Revocation**: Currently, CRL (Certificate Revocation List) and OCSP (Online Certificate Status Protocol) are not implemented. Consider this limitation in your threat model.
+- Peers without a certificate from a CA you trust (client certificates are required).
+- Peers connecting from networks outside `Policy::allowed_networks`, rejected before any TLS
+  byte on the server.
+- Peers whose certificate key is not on your pin list, when you configure pins.
+- Revoked certificates, only when you supply CRLs for every issuer in the chain.
+- Slow or numerous half-open handshakes (timeout and concurrency cap), on the paths where this
+  library owns the accept loop.
 
-### Certificate Management
-- **Private Key Protection**: Private keys should be stored in secure locations with appropriate file permissions. Consider using hardware security modules (HSMs) or key management services for production.
-- **Certificate Lifetimes**: Use certificates with appropriate validity periods and implement rotation procedures.
-- **CA Security**: Protect your CA private keys. Compromise of the CA key allows issuance of fraudulent certificates.
+They do not defend against:
 
-## IP Whitelisting
+- A compromised CA: it can issue certificates the library accepts.
+- A stolen client private key. Revocation helps only if you publish CRLs, and mtls-rocket does
+  not check them.
+- IP spoofing on networks where source addresses can be forged. The allow-list is an extra
+  layer, not authentication.
+- Deployments behind a TLS-terminating proxy or load balancer. The library sees the proxy's
+  address and certificate, not the client's, and never reads `X-Forwarded-For`, `Forwarded`,
+  `X-Real-IP` or `X-Client-Cert`. mTLS must terminate in this process.
+- A route that does not use the adapter's guard or middleware (mtls-rocket in particular).
+- A leaked test CA: the 0.1.0 test CA key is public in git history; never trust that CA.
 
-### Network Validation
-- **Early Rejection**: IP validation occurs before TLS handshake, reducing resource consumption for unauthorized connections.
-- **CIDR Support**: Both IPv4 and IPv6 CIDR notation is supported for flexible network definitions.
-- **Configuration Security**: IP whitelist configurations should be treated as sensitive security configurations and protected accordingly.
+## Defaults
 
-### Limitations
-- **IP Spoofing**: IP whitelisting does not prevent IP spoofing in all network configurations. It should be used in conjunction with other security measures in environments where IP spoofing is a concern.
-- **Dynamic IPs**: Clients with dynamically assigned IPs may require broader network ranges or alternative authentication methods.
+| Setting | Default | Why |
+|---|---|---|
+| TLS versions | 1.3 only | No downgrade path; no TLS 1.2 option exists |
+| Key exchange | X25519MLKEM768 preferred | Hybrid post-quantum; rustls aws-lc-rs default order |
+| Resumption, tickets, 0-RTT | off | A resumed session skips client certificate verification; 0-RTT is replayable |
+| Client certificate | required | No anonymous mode |
+| Server certificate | verified by webpki against your CA(s) | |
+| CRLs | none | Revocation checking is opt-in |
+| CRL with unknown status | denied | Every issuer in the chain needs a CRL |
+| Expired CRL | refused | A stale CRL can hide new revocations |
+| Two CRLs, same issuer | rejected at load | webpki would consult only the first |
+| IP allow-list | `None` = no filtering | `Some(empty)` denies all; IPv4-mapped IPv6 matched as IPv4 |
+| Handshake timeout | 10 s | Bounds slow clients |
+| Concurrent handshakes | 256 (0 panics) | Bounds resource use |
+| SPKI pins | none | Optional; checked after chain validation, both sides |
+| Private keys | in `Zeroizing`, only in `Identity` | Debug output prints no key bytes |
 
-## TLS Configuration
+CRLs partitioned by issuing distribution point are not supported: merge them into one CRL per
+issuer.
 
-### Protocol Versions
-- **Minimum TLS 1.2**: The default configuration requires TLS 1.2 or higher. TLS 1.0 and 1.1 are not supported.
-- **Modern Cipher Suites**: Default cipher suites prioritize strong, modern algorithms (AES-GCM, ChaCha20-Poly1305).
+Unix key files readable by group or others log a warning but are not refused. In Kubernetes,
+mount key secrets with `defaultMode: 0400`. `Identity::from_pem` does not wipe the buffer you
+pass in; `Identity::from_pem_files` wipes its own.
 
-### Configuration Security
-- **Secure Defaults**: The library enforces secure defaults including required client authentication and server certificate verification.
-- **Custom Configurations**: When customizing TLS configurations, ensure you maintain adequate security levels.
+## Differences by adapter
 
-## Framework-Specific Considerations
+| | tcp, grpc | actix | rocket |
+|---|---|---|---|
+| Who owns the handshake | this library | actix | Rocket (rustls on `ring`) |
+| IP allow-list | before any TLS byte | after the handshake, per request (403) | after the handshake, per request (403) |
+| Handshake timeout and cap | `Policy` values | actix: 3 s and `max_connection_rate` (256) | Rocket's |
+| ALPN | `Policy::alpn` (gRPC needs `ALPN_H2`) | owned by actix; `Policy::alpn` ignored | Rocket's |
+| CRLs | yes | yes | no |
+| Resumption and tickets | off | off | on (resumed sessions reuse the earlier verified certificate) |
+| Post-quantum key exchange | yes | yes | no (X25519, P-256, P-384) |
+| TLS versions | 1.3 | 1.3 | 1.2 and 1.3 by Rocket's defaults; 1.3 only if `tls.ciphers` is `CipherSuite::TLS_V13_SET` |
+| Unprotected paths | none | none | routes without `MtlsPeer` |
 
-### Actix-web Middleware
-- **Header Extraction**: The middleware extracts client certificates from the `X-Client-Cert` header, which must be set by a TLS-terminating proxy. Ensure your proxy properly validates and forwards certificates.
-- **IP Extraction**: IP addresses are extracted from request headers (`X-Forwarded-For`) when behind proxies. Configure your proxy to properly set these headers.
+Rocket also needs `tls.mutual.mandatory = true`, and fairings must not call `Request::set_remote`.
 
-### Rocket Fairing
-- **Proxy Configuration**: Similar to Actix, Rocket requires a TLS-terminating proxy. The fairing relies on the proxy setting the `X-Client-Cert` header.
-- **Request Validation**: The fairing validates IP addresses and certificates before request processing.
+## Supply chain
 
-### Raw TCP Adapter
-- **Direct TLS**: The TCP adapter establishes TLS directly without HTTP, providing pure mTLS connections.
-- **Performance**: Direct TLS may have different performance characteristics compared to HTTP-based adapters.
+`deny.toml` denies yanked crates, advisory ignores are empty, wildcards and unknown registries
+or git sources are denied, and licenses must be on an allow list. CI runs fmt, clippy with
+`-D warnings`, tests, cargo-deny, cargo-audit, an MSRV 1.89 check and a publish dry run. A CI
+gate keeps `ring` out of mtls-core, mtls-tcp, mtls-actix and mtls-grpc (it enters only through
+Rocket), and another rejects rustls 0.21 and 0.22. `unsafe_code` is forbidden workspace-wide.
 
-### gRPC Adapter (Experimental)
-- **Work in Progress**: The gRPC adapter is currently experimental and not fully implemented for production use.
-- **Interceptors**: When implemented, interceptors will validate mTLS and IP whitelisting for gRPC requests.
+## Reporting a vulnerability
 
-## Operational Security
-
-### Logging and Monitoring
-- **Sensitive Data**: Avoid logging certificate contents or private key material.
-- **Audit Logs**: Log authentication successes and failures for security monitoring.
-- **Monitoring**: Monitor for unusual patterns of authentication failures or IP whitelist violations.
-
-### Error Handling
-- **Information Disclosure**: Error messages should not disclose sensitive information about internal configurations or certificate details to unauthenticated clients.
-
-## Best Practices
-
-### Deployment
-1. **Use Production-Grade CAs**: Use certificates from trusted CAs or properly secured internal CAs.
-2. **Regular Updates**: Keep dependencies, including `rustls` and `x509-parser`, updated to address security vulnerabilities.
-3. **Network Segmentation**: Combine IP whitelisting with network segmentation for defense in depth.
-4. **Proxy Configuration**: When using HTTP adapters, ensure TLS-terminating proxies are properly configured and secured.
-
-### Configuration Management
-1. **Secure Storage**: Store certificate files and configuration files with appropriate permissions.
-2. **Environment Variables**: Consider using environment variables for sensitive configuration in containerized environments.
-3. **Configuration Validation**: Validate configurations at application startup to catch misconfigurations early.
-
-### Development
-1. **Security Reviews**: Conduct security reviews of custom implementations using this library.
-2. **Testing**: Test with invalid certificates, revoked certificates, and unauthorized IPs to ensure proper rejection.
-3. **Dependency Scanning**: Regularly scan dependencies for known vulnerabilities.
-
-## Reporting Security Issues
-
-If you discover a security vulnerability in `mtls-rs`, please report it responsibly:
-- **Email**: devsecurity@ewasila.com
-- **Acknowledgments**: Security researchers who responsibly report vulnerabilities will be acknowledged (if desired).
-
-## References
-
-- [RFC 5280: Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://tools.ietf.org/html/rfc5280)
-- [OWASP Transport Layer Protection Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Protection_Cheat_Sheet.html)
-- [rustls Security Considerations](https://github.com/rustls/rustls#security-considerations)
-
----
-
-*This document is a living document and will be updated as the library evolves and new security considerations are identified.*
+Email devsecurity@ewasila.com with a description and, if possible, a reproduction. Please do
+not open a public issue for an undisclosed vulnerability. Researchers who report responsibly are
+acknowledged if they wish.

@@ -1,345 +1,214 @@
-# mTLS Authentication System for Rust
+# mtls-rs
 
-A Rust-native implementation of mutual TLS (mTLS) authentication with IP whitelisting for both IPv4 and IPv6. This project provides reusable Rust crates that work on both client and server sides, supporting Actix, Rocket, raw TCP, and gRPC.
+Mutual TLS for Rust servers and clients, with an IP allow-list and optional certificate pins.
+TLS 1.3 only, aws-lc-rs crypto, client certificates required. Adapters for raw TCP, actix-web,
+Rocket and gRPC (tonic).
 
-## Features
+Rust 1.89 or newer. License: GPL-3.0-only. Upgrading from 0.1.0: see
+[Migrating from 0.1.0](#migrating-from-010) and [CHANGELOG.md](CHANGELOG.md); 0.1.0 had
+security defects and must not be used.
 
-### Core Features
+## What it verifies
 
-- **Mutual TLS Authentication**: Both client and server authenticate each other using X.509 certificates
-- **IP Whitelisting**: Validate client IP addresses against configured whitelists (IPv4/IPv6 CIDR support)
-- **Certificate Validation**: Full certificate chain validation, key usage, and extended key usage validation
-- **Early Rejection**: IP validation occurs before TLS handshake to reduce resource consumption
+- The peer certificate chain, against your CA roots (rustls and webpki do the checking).
+- Revocation, only if you supply CRLs: every issuer in the peer's chain needs a CRL or the chain
+  is denied; expired CRLs are refused. Without CRLs there is no revocation checking.
+- The peer's socket IP against `Policy::allowed_networks`. The IP is never read from a header.
+- Optional SHA-256 pins of the peer certificate's SubjectPublicKeyInfo.
 
-### Framework Support
+mTLS must terminate in the process that uses this library. Behind a TLS-terminating proxy the
+library sees the proxy, not the client. See [SECURITY.md](SECURITY.md) for the threat model.
 
-- **Actix-web**: Middleware for mTLS authentication and IP validation
-- **Rocket**: Fairing for mTLS authentication and IP validation
-- **Raw TCP**: Direct TLS connections with mTLS support
-- **gRPC**: Experimental adapter for gRPC services (work in progress)
+## Crates
 
-### Security Features
+| Crate | Purpose |
+|---|---|
+| `mtls-core` | `Identity`, `Trust`, `Policy`, `Server`, `Client`, `PeerInfo` |
+| `mtls-tcp` | `TcpServer` over the core accept loop |
+| `mtls-actix` | `on_connect` + `MtlsGuard` middleware + `ClientCert` extractor |
+| `mtls-rocket` | `MtlsPeer` request guard (Rocket terminates TLS; see limits) |
+| `mtls-grpc` | tonic 0.14 `incoming`, `connect` and `MtlsInterceptor` |
 
-- TLS 1.2+ minimum requirement
-- Modern cipher suites (AES-GCM, ChaCha20-Poly1305)
-- Secure defaults with required client authentication
-- Certificate chain validation against trusted CAs
-- YAML/TOML configuration support
+## Defaults
 
-## Project Structure
+| Setting | Default |
+|---|---|
+| TLS versions | 1.3 only |
+| Key exchange | X25519MLKEM768 preferred (aws-lc-rs adapters) |
+| Session resumption, tickets, 0-RTT | off |
+| Client certificate | required |
+| CRLs | none; with CRLs, unknown status denied and stale CRL refused |
+| IP allow-list | `None` = no filtering; `Some(empty)` = deny all |
+| Handshake timeout | 10 s |
+| Concurrent handshakes | 256 |
 
-```bash
-mtls-rs/
-├── Cargo.toml                    # Workspace configuration
-├── crates/
-│   ├── mtls-core/               # Core library (certificate, IP validation, TLS)
-│   ├── mtls-actix/              # Actix-web middleware
-│   ├── mtls-rocket/             # Rocket fairing
-│   ├── mtls-tcp/                # Raw TCP adapter
-│   ├── mtls-grpc/               # gRPC adapter (tonic/grpcio) - Experimental
-│   └── mtls-examples/           # Example implementations
-├── README.md                    # This file
-├── IMPLEMENTATION_GUIDE.md      # Detailed implementation guide
-├── SECURITY.md                  # Security considerations and best practices
-└── tests/
-    └── certs/                   # Test certificates and generation scripts
-```
+mtls-actix and mtls-rocket differ on some rows because the framework owns the handshake; see
+their sections and SECURITY.md.
 
-## Quick Start
+## mtls-core
 
-### Installation
+```no_run
+use mtls_core::{Client, Identity, Policy, Server, Trust};
+use std::sync::Arc;
 
-Add the desired crates to your `Cargo.toml`:
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let trust = Trust::from_pem_file("ca.pem")?;
 
-```toml
-[dependencies]
-mtls-core = "0.1.0"
-mtls-actix = { version = "0.1.0", optional = true }  # For Actix-web
-mtls-rocket = { version = "0.1.0", optional = true } # For Rocket
-mtls-tcp = { version = "0.1.0", optional = true }    # For raw TCP
-```
+    // Server: accept one verified connection.
+    let identity = Identity::from_pem_files("server.pem", "server.key")?;
+    let server = Arc::new(Server::new(identity, trust.clone(), Policy::default())?);
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:8443").await?;
+    let mut verified = server.spawn_accept_loop(listener);
+    if let Some((peer, _stream)) = verified.recv().await {
+        println!("client {}", peer.subject);
+    }
 
-### Basic Usage Example (Actix-web)
-
-```rust
-use actix_web::{web, App, HttpServer, HttpResponse};
-use mtls_actix::MtlsMiddleware;
-use mtls_core::{ConnectionValidator, ServerConfig};
-use std::path::Path;
-
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    // Configure mTLS server
-    let server_config = ServerConfig::new(
-        Path::new("certs/server.crt"),
-        Path::new("certs/server.key"),
-        Path::new("certs/ca.crt"),
-    ).expect("Failed to create server config");
-
-    // Create connection validator
-    let validator = ConnectionValidator::create_for_server(server_config)
-        .expect("Failed to create validator");
-
-    // Create mTLS middleware
-    let mtls_middleware = MtlsMiddleware::new(validator);
-
-    // Build Actix-web server
-    HttpServer::new(move || {
-        App::new()
-            .wrap(mtls_middleware.clone())
-            .route("/", web::get().to(|| async { "Hello, mTLS!" }))
-    })
-    .bind("127.0.0.1:8080")?
-    .run()
-    .await
-}
-```
-
-### Basic Usage Example (Rocket)
-
-```rust
-use rocket::{get, routes, Rocket, Build};
-use rocket::fairing::AdHoc;
-use mtls_rocket::MtlsFairing;
-use mtls_core::{ConnectionValidator, ServerConfig};
-use std::path::Path;
-
-#[get("/")]
-fn index() -> &'static str {
-    "Hello, mTLS!"
-}
-
-#[rocket::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Configure mTLS server
-    let server_config = ServerConfig::new(
-        Path::new("certs/server.crt"),
-        Path::new("certs/server.key"),
-        Path::new("certs/ca.crt"),
-    )?;
-
-    // Create connection validator
-    let validator = ConnectionValidator::create_for_server(server_config)?;
-
-    // Create mTLS fairing
-    let mtls_fairing = MtlsFairing::new(validator);
-
-    // Build Rocket server
-    let rocket = rocket::build()
-        .attach(mtls_fairing)
-        .mount("/", routes![index]);
-
-    rocket.launch().await?;
+    // Client.
+    let identity = Identity::from_pem_files("client.pem", "client.key")?;
+    let client = Client::new(identity, trust, Policy::default())?;
+    let (peer, _stream) = client.connect("server.example", 8443).await?;
+    println!("server {}", peer.subject);
     Ok(())
 }
 ```
 
-## Certificate Setup
+## mtls-tcp
 
-### Generate Test Certificates
+```no_run
+use mtls_core::{Client, Identity, Policy, Server, Trust};
+use mtls_tcp::TcpServer;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-The project includes a script to generate test certificates:
-
-```bash
-# Generate test certificates
-cd tests/certs/
-./generate_test_certs.sh
-```
-
-### Production Certificates
-
-For production use, generate certificates using a trusted CA:
-
-```bash
-# Generate root CA (internal use)
-openssl genrsa -out ca.key 4096
-openssl req -new -x509 -days 365 -key ca.key -out ca.crt
-
-# Generate server certificate
-openssl genrsa -out server.key 2048
-openssl req -new -key server.key -out server.csr
-openssl x509 -req -days 365 -in server.csr -CA ca.crt -CAkey ca.key -set_serial 01 -out server.crt
-
-# Generate client certificate
-openssl genrsa -out client.key 2048
-openssl req -new -key client.key -out client.csr
-openssl x509 -req -days 365 -in client.csr -CA ca.crt -CAkey ca.key -set_serial 02 -out client.crt
-```
-
-## IP Whitelist Configuration
-
-Create a YAML configuration file:
-
-```yaml
-# ip_whitelist.yaml
-allowed_networks:
-  ipv4:
-    - "192.168.1.0/24"
-    - "10.0.0.0/8"
-  ipv6:
-    - "2001:db8::/32"
-    - "fd00::/8"
-```
-
-Load the configuration:
-
-```rust
-use mtls_core::ip::IpWhitelistValidator;
-use std::path::Path;
-
-let validator = IpWhitelistValidator::from_yaml_file(Path::new("ip_whitelist.yaml"))
-    .expect("Failed to load IP whitelist");
-```
-
-## Advanced Features
-
-### Request Guards (Actix-web)
-
-Use the `ValidCertificate` extractor to access certificate information in your handlers:
-
-```rust
-use actix_web::get;
-use mtls_actix::ValidCertificate;
-
-#[get("/secure")]
-async fn secure_endpoint(cert: ValidCertificate) -> String {
-    format!(
-        "Authenticated client: {} from IP: {}",
-        cert.certificate_subject().unwrap_or("Unknown"),
-        cert.client_ip()
-    )
-}
-```
-
-### Custom Validation
-
-Implement custom validation logic by extending the `ConnectionValidator`:
-
-```rust
-use mtls_core::{ConnectionValidator, ServerConfig, CertificateInfo};
-use std::path::Path;
-
-let server_config = ServerConfig::new(
-    Path::new("certs/server.crt"),
-    Path::new("certs/server.key"),
-    Path::new("certs/ca.crt"),
-)?;
-
-let mut validator = ConnectionValidator::create_for_server(server_config)?;
-
-// Add custom validation logic
-validator.set_custom_validator(Box::new(|cert_info: &CertificateInfo| {
-    // Validate certificate subject contains specific organization
-    if !cert_info.subject().contains("MyOrganization") {
-        return Err("Certificate organization not allowed".into());
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
+    let identity = Identity::from_pem_files("server.pem", "server.key")?;
+    let trust = Trust::from_pem_file("client-ca.pem")?;
+    let server = Arc::new(Server::new(identity, trust, Policy::default())?);
+    let mut tcp = TcpServer::bind("0.0.0.0:8443", server).await?;
+    while let Some((peer, mut stream)) = tcp.accept().await {
+        println!("connection from {}", peer.subject);
+        tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = stream.read(&mut buf).await {
+                if n == 0 || stream.write_all(&buf[..n]).await.is_err() {
+                    break;
+                }
+            }
+        });
     }
     Ok(())
-}));
+}
 ```
 
-## Examples
+## mtls-actix
 
-Complete examples are available in the `mtls-examples` crate:
+actix owns the handshake, so the IP and pin checks run per request after it (a denied peer gets
+403 after completing TLS), and `Policy::handshake_timeout`, `max_pending_handshakes` and `alpn`
+do not apply. Headers such as `X-Forwarded-For` and `X-Client-Cert` are never read.
 
-```bash
-# Run Actix example
-cargo run --example actix_example --features actix
+```no_run
+use actix_web::{web, App, HttpServer};
+use mtls_actix::{on_connect, rustls_config, ClientCert, MtlsGuard};
+use mtls_core::{Identity, Policy, Server, Trust};
 
-# Run Rocket example
-cargo run --example rocket_example --features rocket
-
-# Run TCP example
-cargo run --example tcp_example --features tcp
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let identity = Identity::from_pem_files("server.pem", "server.key")?;
+    let trust = Trust::from_pem_file("client-ca.pem")?;
+    let server = Server::new(identity, trust, Policy::default())?;
+    let policy = server.policy().clone();
+    HttpServer::new(move || {
+        App::new()
+            .wrap(MtlsGuard::new(policy.clone()))
+            .route("/", web::get().to(|c: ClientCert| async move { c.0.subject }))
+    })
+    .on_connect(on_connect) // before any bind
+    .bind_rustls_0_23("0.0.0.0:8443", rustls_config(&server))?
+    .run()
+    .await?;
+    Ok(())
+}
 ```
 
-## Security Best Practices
+## mtls-rocket
 
-1. **Certificate Management**
-   - Store private keys in secure locations with restricted permissions
-   - Use hardware security modules (HSMs) for production deployments
-   - Implement certificate rotation procedures
+Rocket 0.5 terminates TLS itself, on the `ring` provider. On this path there is no CRL checking,
+session resumption is on, there is no post-quantum key exchange, and TLS 1.2 is enabled unless
+you set `tls.ciphers` to `CipherSuite::TLS_V13_SET`. Set `tls.mutual.mandatory = true`. Only
+routes that take `MtlsPeer` are protected.
 
-2. **Network Security**
-   - Combine IP whitelisting with network segmentation
-   - Use TLS-terminating proxies for HTTP frameworks
-   - Monitor for unusual authentication patterns
+```no_run
+use mtls_core::Policy;
+use mtls_rocket::MtlsPeer;
+use rocket::{get, routes, Build, Rocket};
 
-3. **Configuration**
-   - Use environment variables for sensitive configuration
-   - Validate configurations at application startup
-   - Regularly review and update IP whitelists
+#[get("/")]
+fn whoami(peer: MtlsPeer<'_>) -> String {
+    peer.cert.subject().to_string()
+}
 
-4. **Monitoring**
-   - Log authentication successes and failures
-   - Monitor certificate expiration dates
-   - Implement alerting for security events
+fn app(policy: Policy) -> Rocket<Build> {
+    rocket::build().manage(policy).mount("/", routes![whoami])
+}
+```
 
-For detailed security considerations, see [SECURITY.md](./SECURITY.md).
+## mtls-grpc
 
-## Limitations
+Set `alpn: vec![ALPN_H2.to_vec()]` on both the server and client policy. tonic's own TLS features
+are not used.
 
-- **gRPC Support**: The gRPC adapter is experimental and not yet fully implemented
-- **Certificate Revocation**: CRL and OCSP are not currently supported
-- **Performance**: IP validation occurs synchronously; consider async validation for high-volume applications
-- **Proxy Dependency**: HTTP frameworks require TLS-terminating proxies for certificate extraction
+```no_run
+use mtls_core::{Client, Identity, Policy, Server, Trust};
+use mtls_grpc::{connect, incoming, MtlsInterceptor, ALPN_H2};
+use std::sync::Arc;
+use tonic::service::interceptor::InterceptedService;
 
-## Contributing
+async fn run(
+    server_id: Identity,
+    client_id: Identity,
+    trust: Trust,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let h2 = || Policy { alpn: vec![ALPN_H2.to_vec()], ..Policy::default() };
+    let server = Arc::new(Server::new(server_id, trust.clone(), h2())?);
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:50051").await?;
+    let (_, health) = tonic_health::server::health_reporter(); // any tonic service
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(InterceptedService::new(health, MtlsInterceptor::new(Policy::default())))
+            .serve_with_incoming(incoming(listener, server)),
+    );
 
-Contributions are welcome! Please see the [Contributing Guidelines](CONTRIBUTING.md) for details.
+    let client = Arc::new(Client::new(client_id, trust, h2())?);
+    let channel = connect(client, "localhost".into(), 50051).await?;
+    let _ = channel;
+    Ok(())
+}
+```
 
-## License
+## Private keys
 
-This project is licensed under:
+Only `Identity` holds private-key bytes, kept in `Zeroizing`; its `Debug` output prints none.
+Unix key files readable by group or others log a warning. In Kubernetes, mount key secrets with
+`defaultMode: 0400`. Test certificates are generated at run time by
+`mtls_core::test_util::TestPki` (feature `test-util`); no key files are committed.
 
-- GPL3 License 
+## Migrating from 0.1.0
 
-## Support
+0.2.0 is a rewrite of the public API. There is no compatibility layer.
 
-For issues, questions, or security concerns:
-1. Check the [documentation](./IMPLEMENTATION_GUIDE.md)
-2. Review existing [issues](https://github.com/Crellsin/mtls-rs/issues)
-3. **For security vulnerabilities**: Please report responsibly via secure channels
+| 0.1.0 | 0.2.0 |
+|---|---|
+| `ConnectionValidator`, `CertificateManager`, `TlsConfig` | `Server`, `Client`, `Identity`, `Trust` |
+| `IPWhitelistValidator`, per-family lists | `Policy::allowed_networks` (one list; `Some(empty)` denies all) |
+| YAML/TOML-style config structs | None; build `Policy` in code |
+| TLS 1.2 minimum, cipher settings | TLS 1.3 only, no knobs |
+| actix middleware, `X-Client-Cert`, `X-Forwarded-For` | `on_connect` + `MtlsGuard` + `ClientCert`, socket address only |
+| Rocket fairing | `MtlsPeer` request guard + `rocket.manage(policy)` |
+| gRPC stub | `incoming`, `connect`, `MtlsInterceptor` |
 
----
-## ⚠️ Security Disclaimer and Liability Limitation
+Also: the minimum Rust version is 1.89, the license is SPDX `GPL-3.0-only`, and the 0.1.0 test CA
+key (`tests/certs/ca/ca.key`, in git history) is public: never trust that CA. Regenerate your
+certificates if you ever used it.
 
-**CRITICAL SECURITY NOTICE**
+## Reporting vulnerabilities
 
-THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. 
-
-**ABSOLUTELY NO LIABILITY FOR SECURITY VULNERABILITIES OR BREACHES**
-
-THE AUTHORS, CONTRIBUTORS, AND COPYRIGHT HOLDERS OF THIS PROJECT EXPLICITLY AND UNEQUIVOCALLY DISCLAIM ANY AND ALL RESPONSIBILITY FOR:
-
-1. **SECURITY VULNERABILITIES**: Any security vulnerabilities, weaknesses, or flaws in this software, whether known or unknown, discovered or undiscovered.
-2. **DATA BREACHES**: Any unauthorized access, data breaches, security incidents, or compromises that may occur through the use of this software.
-3. **FINANCIAL LOSSES**: Any direct, indirect, incidental, special, consequential, or punitive damages, including but not limited to loss of profits, revenue, data, or business opportunities.
-4. **LEGAL CONSEQUENCES**: Any violations of laws, regulations, or compliance requirements resulting from the use of this software.
-5. **MISCONFIGURATION**: Any damages resulting from improper configuration, implementation, or use of this software.
-6. **THIRD-PARTY DEPENDENCIES**: Any vulnerabilities or issues arising from dependencies, including but not limited to `rustls`, `x509-parser`, `tokio`, or any other third-party libraries.
-
-**YOU ASSUME ALL RISKS AND FULL RESPONSIBILITY FOR:**
-
-- Implementing, configuring, and maintaining this software in your environment
-- Conducting thorough security reviews, penetration testing, and vulnerability assessments
-- Ensuring compliance with all applicable laws, regulations, and industry standards
-- Proper certificate management, including generation, storage, rotation, and revocation
-- Network security, firewall configuration, and access control policies
-- Monitoring, logging, and incident response procedures
-- Regular updates and patches for all software components
-- Backup, disaster recovery, and business continuity planning
-
-**NO WARRANTY OF FITNESS FOR SECURITY PURPOSES**
-
-This software is NOT warranted to be fit for any particular security purpose, regardless of any representations or descriptions. The use of this software does not guarantee the security of your systems, networks, or data.
-
-**INDEMNIFICATION**
-
-By using this software, you agree to indemnify, defend, and hold harmless the authors, contributors, and copyright holders from any and all claims, damages, losses, liabilities, costs, and expenses (including attorneys' fees) arising from your use of this software.
-
-**PROFESSIONAL ADVICE REQUIRED**
-
-This software is a technical tool, not a complete security solution. You should consult with qualified security professionals before deploying this software in any production environment, particularly for critical systems or sensitive data.
-
-**USE AT YOUR OWN EXTREME RISK. YOU HAVE BEEN WARNED.**
-**Remember**: You are responsible for implementing proper security measures in your environment. This library is a tool, not a complete security solution. Always conduct security reviews and testing before deployment.
+devsecurity@ewasila.com. See [SECURITY.md](SECURITY.md).
