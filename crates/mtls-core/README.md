@@ -50,7 +50,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 closed). IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) are matched as IPv4.
 `Policy::spki_pins` holds pins; `mtls_core::parse_pin` reads 64 hex characters, optionally
 separated by `:`. `Policy::handshake_timeout` defaults to 10 s and
-`Policy::max_pending_handshakes` to 256 (0 panics).
+`Policy::max_pending_handshakes` to 256 (0 panics; enforced by the accept loop only, which may
+also buffer up to 256 verified streams).
 
 ## CRLs
 

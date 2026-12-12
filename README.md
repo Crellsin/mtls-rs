@@ -40,7 +40,7 @@ library sees the proxy, not the client. See [SECURITY.md](SECURITY.md) for the t
 | CRLs | none; with CRLs, unknown status denied and stale CRL refused |
 | IP allow-list | `None` = no filtering; `Some(empty)` = deny all |
 | Handshake timeout | 10 s |
-| Concurrent handshakes | 256 |
+| Concurrent handshakes | 256 (accept loop only; it may also buffer up to 256 verified streams) |
 
 mtls-actix and mtls-rocket differ on some rows because the framework owns the handshake; see
 their sections and SECURITY.md.
@@ -96,6 +96,15 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    Ok(())
+}
+
+async fn call() -> Result<(), Box<dyn std::error::Error>> {
+    let identity = Identity::from_pem_files("client.pem", "client.key")?;
+    let trust = Trust::from_pem_file("server-ca.pem")?;
+    let client = Client::new(identity, trust, Policy::default())?;
+    let (_peer, mut stream) = client.connect("server.example", 8443).await?;
+    stream.write_all(b"hello").await?;
     Ok(())
 }
 ```

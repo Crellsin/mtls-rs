@@ -1,7 +1,7 @@
 [package]
 name = "mtls-rocket"
-description = "Rocket adapter for mTLS authentication with IP whitelisting"
-keywords = ["mtls", "tls", "authentication", "rocket", "ip-whitelist"]
+description = "Rocket adapter for mTLS authentication with IP allowlist"
+keywords = ["mtls", "tls", "authentication", "rocket", "ip-allowlist"]
 categories = ["web-programming", "authentication", "cryptography"]
 readme = "README.md"
 version.workspace = true

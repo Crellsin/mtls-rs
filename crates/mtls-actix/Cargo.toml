@@ -1,7 +1,7 @@
 [package]
 name = "mtls-actix"
-description = "Actix-web adapter for mTLS authentication with IP whitelisting"
-keywords = ["mtls", "tls", "authentication", "actix", "ip-whitelist"]
+description = "Actix-web adapter for mTLS authentication with IP allowlist"
+keywords = ["mtls", "tls", "authentication", "actix", "ip-allowlist"]
 categories = ["web-programming", "authentication", "cryptography"]
 readme = "README.md"
 version.workspace = true

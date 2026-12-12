@@ -20,7 +20,7 @@ pub struct Policy {
     pub handshake_timeout: Duration,
     /// Maximum number of concurrent in-flight handshakes.
     ///
-    /// Enforced by `Server::accept`, `Server::spawn_accept_loop` and `Client::connect` only.
+    /// Enforced by `Server::spawn_accept_loop` only (`Server::accept` and `Client::connect` apply no cap).
     /// Adapters whose framework owns the accept loop (actix, rocket) apply the framework's own limits.
     pub max_pending_handshakes: usize,
     /// ALPN protocols to offer/accept.

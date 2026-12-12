@@ -57,8 +57,9 @@ Defects in 0.1.0, all fixed by the rewrite:
   `Error::Pem`; CRLs partitioned by issuing distribution point are not supported: merge them
   into one CRL per issuer.
 - Optional SPKI SHA-256 pins on both sides (`Policy::spki_pins`, `parse_pin`).
-- Handshake timeout (10 s) and a cap of 256 concurrent handshakes, enforced on the server
-  accept loop and on `Client::connect` (mtls-actix and mtls-rocket use the framework's limits).
+- Handshake timeout (10 s) on `Server::accept`, the accept loop and `Client::connect`; a cap of
+  256 concurrent handshakes on the server accept loop (mtls-actix and mtls-rocket use the
+  framework's limits).
 - IP allow-list checked on the socket address before any TLS byte (server) and on every
   resolved address before dialing (client).
 - A working mtls-grpc adapter for tonic 0.14.

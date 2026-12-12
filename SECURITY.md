@@ -47,7 +47,7 @@ They do not defend against:
 | Two CRLs, same issuer | rejected at load | webpki would consult only the first |
 | IP allow-list | `None` = no filtering | `Some(empty)` denies all; IPv4-mapped IPv6 matched as IPv4 |
 | Handshake timeout | 10 s | Bounds slow clients |
-| Concurrent handshakes | 256 (0 panics) | Bounds resource use |
+| Concurrent handshakes | 256 (0 panics) | Bounds resource use; accept loop only. The loop may also buffer up to 256 verified streams, so up to 512 connections are held |
 | SPKI pins | none | Optional; checked after chain validation, both sides |
 | Private keys | in `Zeroizing`, only in `Identity` | Debug output prints no key bytes |
 
@@ -70,7 +70,7 @@ pass in; `Identity::from_pem_files` wipes its own.
 | Resumption and tickets | off | off | on (resumed sessions reuse the earlier verified certificate) |
 | Post-quantum key exchange | yes | yes | no (X25519, P-256, P-384) |
 | TLS versions | 1.3 | 1.3 | 1.2 and 1.3 by Rocket's defaults; 1.3 only if `tls.ciphers` is `CipherSuite::TLS_V13_SET` |
-| Unprotected paths | none | none | routes without `MtlsPeer` |
+| Unprotected paths | none | routes outside the `MtlsGuard` wrap (`ClientCert` alone applies no `Policy`) | routes without `MtlsPeer` |
 
 Rocket also needs `tls.mutual.mandatory = true`, and fairings must not call `Request::set_remote`.
 

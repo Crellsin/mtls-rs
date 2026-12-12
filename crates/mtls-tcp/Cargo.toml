@@ -1,7 +1,7 @@
 [package]
 name = "mtls-tcp"
-description = "Raw TCP adapter for mTLS authentication with IP whitelisting"
-keywords = ["mtls", "tls", "authentication", "tcp", "ip-whitelist"]
+description = "Raw TCP adapter for mTLS authentication with IP allowlist"
+keywords = ["mtls", "tls", "authentication", "tcp", "ip-allowlist"]
 categories = ["network-programming", "authentication", "cryptography"]
 readme = "README.md"
 version.workspace = true
